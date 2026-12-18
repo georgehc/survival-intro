@@ -1,7 +1,8 @@
 """
 Code for loading different datasets in a unified format
 
-Author: George H. Chen (georgechen [at symbol] cmu.edu)
+Authors: George H. Chen (georgechen [at symbol] cmu.edu),
+         Xiaobin Shen (xiaobins [at symbol] andrew.cmu.edu)
 """
 import csv
 import h5py
@@ -17,14 +18,14 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 def load_dataset(dataset, random_seed_offset=0, test_size=0.3,
                  fix_test_shuffle_train=False, competing=False,
-                 time_series=False):
+                 time_series=False, return_groups=False):
     """
     Loads a dataset.
 
     Parameters
     ----------
     dataset : string
-        For this demo, one of 'rotterdam-gbsg' or 'support'.
+        One of 'rotterdam-gbsg', 'support', or 'pbc'.
 
         Note that a dataset could come with its own pre-specified training
         and test data (for example, for 'rotterdam-gbsg', we train
@@ -43,13 +44,15 @@ def load_dataset(dataset, random_seed_offset=0, test_size=0.3,
     test_size: float or int, optional (default=0.3)
         If specified as a float, then this is the fraction of data to treat as
         the test data. If specified as an int, then this is the number of
-        points to treat as the test data.
+        points to treat as the test data. For PBC, this is the fraction or
+        number of patients; all visits from a patient stay in the same split.
 
     fix_test_shuffle_train: boolean (default=False)
         If this flag is set to be True, then the test data will be treated as
         fixed meaning that using different values of `random_seed_offset` lead
         to different shuffled versions of the training data but the test data
-        remain the same.
+        remain the same. For PBC, training patients are shuffled together with
+        all their visits.
 
         If instead this flag is set to be False, then we actually shuffle the
         full dataset prior to making the train/test split. Thus, different
@@ -77,6 +80,12 @@ def load_dataset(dataset, random_seed_offset=0, test_size=0.3,
         treat the dataset as if it were a regular tabular dataset. If
         instead, this flag is set to be True for a time series dataset,
         then the training and test data can be variable in length.
+
+    return_groups : boolean (default=False)
+        If this is set to True, then also return train and test patient ID.
+        This is meant specifically for the PBC dataset. For other datasets, if
+        this flag is set to True, the returned train and test patient IDs will
+        each just be set to None.
 
     Returns
     -------
@@ -380,7 +389,7 @@ def load_dataset(dataset, random_seed_offset=0, test_size=0.3,
             df['hepatomegaly'].apply(map_yes_no_or_missing_to_number)
         df['spiders'] = df['spiders'].apply(map_yes_no_or_missing_to_number)
         df = df.rename(columns={'sex': 'female', 'drug': 'D-penicil'})
-        df['age'] = df['age'] + df['years']
+        df['age'] = df['age'] + df['year']
         edema_categories = df['edema'].cat.categories.to_list()
         df['edema'] = df['edema'].cat.codes
 
@@ -404,19 +413,24 @@ def load_dataset(dataset, random_seed_offset=0, test_size=0.3,
             event_indicators[df['status'] == 'transplanted'] = 2
             events.append('transplanted')
 
+        # keep visits grouped until after splitting to avoid patient overlap
+        X = []
+        Y = []
+        D = []
+        patient_ids = np.unique(df['id'])
+        for patient_id in patient_ids:
+            mask = (df['id'] == patient_id)
+            assert mask.sum() > 0
+            if not time_series:
+                # get earliest time step (initial index of True in `mask`)
+                mask = np.where(mask)[0][0]
+            X.append(features[mask])
+            Y.append(observed_times[mask])
+            D.append(event_indicators[mask])
         if not time_series:
-            X = features
-            Y = observed_times
-            D = event_indicators
-        else:
-            X = []
-            Y = []
-            D = []
-            for id in sorted(list(set(df['id']))):
-                mask = (df['id'] == id)
-                X.append(features[mask])
-                Y.append(observed_times[mask])
-                D.append(event_indicators[mask])
+            X = np.array(X)
+            Y = np.array(Y)
+            D = np.array(D)
 
         def build_preprocessor_and_preprocess(features, cox=False):
             """
@@ -543,6 +557,8 @@ def load_dataset(dataset, random_seed_offset=0, test_size=0.3,
     else:
         raise NotImplementedError('Unsupported dataset: %s' % dataset)
 
+    groups_train = None
+    groups_test = None
     if train_test_split_prespecified:
         # this first case corresponds to when the dataset has pre-specified
         # training and test data (so that the variables `X_train`, `y_train`,
@@ -570,39 +586,67 @@ def load_dataset(dataset, random_seed_offset=0, test_size=0.3,
 
         # note that by default, sklearn's `train_test_split` will shuffle the
         # data before doing the split
-        if fix_test_shuffle_train:
-            # first come up with training and test data
-            rng = np.random.RandomState(dataset_random_seed)
-            X_train, X_test, Y_train, Y_test, D_train, D_test = \
-                train_test_split(X, Y, D, test_size=test_size, random_state=rng)
+        offset = 0 if fix_test_shuffle_train else random_seed_offset
+        rng = np.random.RandomState(dataset_random_seed + offset)
+        groups = (patient_ids,) if dataset == 'pbc' and return_groups else ()
+        X_train, X_test, Y_train, Y_test, D_train, D_test, *split_groups = \
+            train_test_split(X, Y, D, *groups, test_size=test_size,
+                             random_state=rng)
+        if split_groups:
+            groups_train, groups_test = split_groups
 
-            if random_seed_offset > 0:
-                # do another shuffle of only the training data using the seed
-                # offset (at this point, we treat the test set defined by
-                # `X_test` and `y_test` as fixed)
-                rng = np.random.RandomState(dataset_random_seed
-                                            + random_seed_offset)
-                shuffled_indices = rng.permutation(len(X_train))
+        if fix_test_shuffle_train and random_seed_offset > 0:
+            rng = np.random.RandomState(dataset_random_seed + random_seed_offset)
+            shuffled_indices = rng.permutation(len(X_train))
+            if groups_train is not None:
+                groups_train = groups_train[shuffled_indices]
+            if type(X_train) == np.ndarray:
+                X_train = X_train[shuffled_indices]
+                Y_train = Y_train[shuffled_indices]
+                D_train = D_train[shuffled_indices]
+            else:
+                assert type(X_train) == list
+                X_train = [X_train[idx] for idx in shuffled_indices]
+                Y_train = [Y_train[idx] for idx in shuffled_indices]
+                D_train = [D_train[idx] for idx in shuffled_indices]
 
-                if type(X_train) == np.ndarray:
-                    X_train = X_train[shuffled_indices]
-                    Y_train = Y_train[shuffled_indices]
-                    D_train = D_train[shuffled_indices]
-                else:
-                    assert type(X_train) == list
-                    X_train = [X_train[idx] for idx in shuffled_indices]
-                    Y_train = [Y_train[idx] for idx in shuffled_indices]
-                    D_train = [D_train[idx] for idx in shuffled_indices]
-        else:
-            # in this case, we do not treat the test data as fixed so that
-            # different `random_seed_offset` values will yield different
-            # train/test splits
-            rng = np.random.RandomState(dataset_random_seed
-                                        + random_seed_offset)
-            X_train, X_test, Y_train, Y_test, D_train, D_test = \
-                train_test_split(X, Y, D, test_size=test_size, random_state=rng)
-
-    return X_train, Y_train, D_train, X_test, Y_test, D_test, \
+    result = X_train, Y_train, D_train, X_test, Y_test, D_test, \
             features_before_preprocessing, features_after_preprocessing, \
             events, train_test_split_prespecified, \
             build_preprocessor_and_preprocess, apply_preprocessor
+    if return_groups:
+        return result + (groups_train, groups_test)
+    return result
+
+
+def split_train_val(X, Y, D, groups, test_size=.2, random_state=None):
+    """
+    For the PBC dataset, it is possible for multiple data points to correspond
+    to the same patient. For coming up with a train/validation split, we want
+    data points from the same patient to only be in the training set or the
+    validation set, but not both. This function produces such a split.
+    """
+    if groups is None:
+        return (*train_test_split(X, Y, D, test_size=test_size,
+                                  random_state=random_state),
+                None, None)
+
+    _, val_ids = train_test_split(np.unique(groups), test_size=test_size,
+                                  random_state=random_state)
+    val = np.isin(groups, val_ids)
+    train = ~val
+    if type(X) == np.ndarray:
+        return (X[train], X[val], Y[train], Y[val], D[train], D[val],
+                groups[train], groups[val])
+    elif type(X) == list:
+        val_list = np.where(val)[0]
+        train_list = np.where(train)[0]
+        return ([X[idx] for idx in train_list],
+                [X[idx] for idx in val_list],
+                [Y[idx] for idx in train_list],
+                [Y[idx] for idx in val_list],
+                [D[idx] for idx in train_list],
+                [D[idx] for idx in val_list],
+                groups[train], groups[val])
+    else:
+        return NotImplementedError

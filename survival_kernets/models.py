@@ -585,13 +585,13 @@ class NKS(KernelModel):
         return pd.DataFrame(surv.transpose(), self.duration_index)
 
     def predict_surv(self, input, batch_size=256, numpy=None, eval_=True,
-                     to_cpu=False, num_workers=0, epsilon=1e-7, mode='hazard',
+                     to_cpu=False, num_workers=0, epsilon=0, mode='hazard',
                      **kwargs):
         if mode != 'hazard':
             raise NotImplementedError
         hazard = self.predict_hazard(input, batch_size, False, eval_,
                                      to_cpu, num_workers, **kwargs)
-        surv = (1 - hazard).add(epsilon).log().cumsum(1).exp()
+        surv = np.clip((1 - hazard).add(epsilon).log().cumsum(1).exp(), 0., 1.)
         return tt.utils.array_or_tensor(surv, numpy, input)
 
     def predict_hazard(self, input, batch_size=256, numpy=None, eval_=True,
@@ -910,6 +910,7 @@ class InterpolateNKS(InterpolateLogisticHazard):
                                         **kwargs)
         else:
             raise NotImplementedError
+        surv = np.clip(surv, 0., 1.)
         return surv
 
     def predict_surv_df(self, input, batch_size=256, eval_=True, to_cpu=False,

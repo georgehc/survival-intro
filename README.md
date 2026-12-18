@@ -9,10 +9,14 @@ This repository provides accompanying code for the monograph:
 
 Throughout this repository, we regularly refer to specific sections, examples, equations, etc from the monograph. We also regularly cite papers listed in the bibliography at the end of the monograph.
 
+## Updates
+
+- **Dec 18, 2026**: For the PBC demos (`S6.1.4_DeepHit_competing.ipynb` and `S6.2.3_Dynamic-DeepHit.ipynb`), the train/val/test split now accounts for patient IDs in the PBC dataset so that the same patient doesn't show up in different splits (i.e., a patient can now only be in exactly one of the training, validation, or test sets). Also there was a bug in how preprocessing for PBC was done, where the age was not set correctly. Many thanks to Ming Gao (Meta) for pointing out these issues, and Xiaobin Shen (CMU) for making an initial version of the fix (in the [DKAJ repository](https://github.com/xiaobin-xs/dkaj/)) that has been ported to this GitHub repository. Separately, minor code updates were made to account for software updates in packages that this repository depends on (the prerequisites stated below have been slightly updated).
+
 ## Prerequisites
 
-- Anaconda Python 3 (tested with Anaconda version 2024.06 running Python 3.12.4)
-- Additional packages: `lifelines`, `scikit-survival`, `SurvivalEVAL`, `torch` (tested with PyTorch version 2.3.1 with CUDA 12.1), `torchsurv`, `xgboost`, `hnswlib`, and `torchdiffeq`; for more precise details, see the [requirements.txt](requirements.txt) file (includes the packages we just mentioned along with various other packages that should already come with Anaconda Python 3 or that are dependencies for some packages we rely on) which can be installed via `pip install -r requirements.txt`
+- Anaconda Python 3 (tested with Anaconda version 2025.12 running Python 3.13.9)
+- Additional packages: `lifelines`, `scikit-survival`, `SurvivalEVAL`, `torch` (tested with PyTorch version 2.16.0 with CUDA 13.5), `torchsurv`, `xgboost`, `hnswlib`, and `torchdiffeq`; for more precise details, see the [requirements.txt](requirements.txt) file (includes the packages we just mentioned along with various other packages that should already come with Anaconda Python 3 or that are dependencies for some packages we rely on) which can be installed via `pip install -r requirements.txt`
 
 This repository comes with slightly modified versions of the following packages/files (which means that you do not need to manually obtain these yourself):
 - Haavard Kvamme's [PyCox](https://github.com/havakv/pycox) and [torchtuples](https://github.com/havakv/torchtuples) packages (some bug fixes/print flushing) --- these are in the directories `./pycox/` and `./torchtuples/` respectively (note that Kvamme's code is under a BSD 2-clause license)
